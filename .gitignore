@@ -1,0 +1,4 @@
+borrowbox-*.txt
+*.acsm
+*.bak
+.pytest_cache/

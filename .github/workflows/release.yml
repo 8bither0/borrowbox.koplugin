@@ -1,0 +1,39 @@
+# Builds borrowbox.koplugin.zip and attaches it to each published release.
+# The zip contains a single borrowbox.koplugin/ folder, ready to copy into
+# KOReader's plugins folder (and the asset Storefront installs from).
+name: Release zip
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches _meta.lua
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          meta=$(sed -n 's/.*version = "\([^"]*\)".*/\1/p' _meta.lua)
+          echo "Release tag: $tag, _meta.lua version: $meta"
+          if [ "$tag" != "$meta" ]; then
+            echo "::error::Release tag ($GITHUB_REF_NAME) does not match _meta.lua version ($meta). Update _meta.lua or the tag."
+            exit 1
+          fi
+
+      - name: Build borrowbox.koplugin.zip
+        run: |
+          git archive --format=zip --prefix=borrowbox.koplugin/ \
+            -o borrowbox.koplugin.zip HEAD -- . \
+            ':(exclude).github' ':(exclude).gitattributes' ':(exclude).gitignore'
+          unzip -l borrowbox.koplugin.zip | tail -n 1
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" borrowbox.koplugin.zip --clobber
