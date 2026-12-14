@@ -39,9 +39,9 @@ typedef struct borrowbox_z_stream_s {
 } borrowbox_z_stream;
 
 const char *zlibVersion(void);
-int acsm_inflateInit2_(borrowbox_z_stream *strm, int windowBits, const char *version, int stream_size) __asm__("inflateInit2_");
-int acsm_inflate(borrowbox_z_stream *strm, int flush) __asm__("inflate");
-int acsm_inflateEnd(borrowbox_z_stream *strm) __asm__("inflateEnd");
+int borrowbox_inflateInit2_(borrowbox_z_stream *strm, int windowBits, const char *version, int stream_size) __asm__("inflateInit2_");
+int borrowbox_inflate(borrowbox_z_stream *strm, int flush) __asm__("inflate");
+int borrowbox_inflateEnd(borrowbox_z_stream *strm) __asm__("inflateEnd");
 ]])
 
 --- Resolve the system library directory for a given architecture.
@@ -117,7 +117,7 @@ function zlib.inflateRaw(data)
     stream[0].next_in = ffi.cast("borrowbox_Bytef *", data)
     stream[0].avail_in = #data
 
-    local rc = libz.acsm_inflateInit2_(stream, -15, libz.zlibVersion(), ffi.sizeof(stream[0]))
+    local rc = libz.borrowbox_inflateInit2_(stream, -15, libz.zlibVersion(), ffi.sizeof(stream[0]))
     if rc ~= Z_OK then
         return nil, "inflateInit2 failed: " .. tostring(rc)
     end
@@ -129,7 +129,7 @@ function zlib.inflateRaw(data)
         stream[0].next_out = outbuf
         stream[0].avail_out = CHUNK_SIZE
 
-        rc = libz.acsm_inflate(stream, Z_NO_FLUSH)
+        rc = libz.borrowbox_inflate(stream, Z_NO_FLUSH)
         local produced = CHUNK_SIZE - tonumber(stream[0].avail_out)
         if produced > 0 then
             chunks[#chunks + 1] = ffi.string(outbuf, produced)
@@ -138,12 +138,12 @@ function zlib.inflateRaw(data)
         if rc == Z_STREAM_END then
             break
         elseif rc ~= Z_OK and not (rc == Z_BUF_ERROR and produced > 0) then
-            libz.acsm_inflateEnd(stream)
+            libz.borrowbox_inflateEnd(stream)
             return nil, "inflate failed: " .. tostring(rc)
         end
     end
 
-    libz.acsm_inflateEnd(stream)
+    libz.borrowbox_inflateEnd(stream)
     return table.concat(chunks)
 end
 
@@ -154,7 +154,7 @@ end
 -- Peak memory per update: 32KB output buffer (reused).
 function zlib.rawInflater()
     local stream = ffi.new("borrowbox_z_stream[1]")
-    local rc = libz.acsm_inflateInit2_(stream, -15, libz.zlibVersion(), ffi.sizeof(stream[0]))
+    local rc = libz.borrowbox_inflateInit2_(stream, -15, libz.zlibVersion(), ffi.sizeof(stream[0]))
     if rc ~= Z_OK then
         return nil, "inflateInit2 failed: " .. tostring(rc)
     end
@@ -165,7 +165,7 @@ end
 --- Create a streaming zlib inflater (handles zlib header, not raw deflate).
 function zlib.inflater()
     local stream = ffi.new("borrowbox_z_stream[1]")
-    local rc = libz.acsm_inflateInit2_(stream, 15, libz.zlibVersion(), ffi.sizeof(stream[0]))
+    local rc = libz.borrowbox_inflateInit2_(stream, 15, libz.zlibVersion(), ffi.sizeof(stream[0]))
     if rc ~= Z_OK then
         return nil, "inflateInit2 failed: " .. tostring(rc)
     end
@@ -193,7 +193,7 @@ function buildInflater(stream)
             stream[0].next_out = outbuf
             stream[0].avail_out = CHUNK_SIZE
 
-            local rc = libz.acsm_inflate(stream, Z_NO_FLUSH)
+            local rc = libz.borrowbox_inflate(stream, Z_NO_FLUSH)
             local produced = CHUNK_SIZE - tonumber(stream[0].avail_out)
             if produced > 0 and sink then
                 local ok, err = sink(outbuf, produced)
@@ -207,7 +207,7 @@ function buildInflater(stream)
                 break
             end
             if rc ~= Z_OK and (rc ~= Z_BUF_ERROR or produced == 0) then
-                libz.acsm_inflateEnd(stream)
+                libz.borrowbox_inflateEnd(stream)
                 return nil, "inflate failed: " .. tostring(rc)
             end
         end
@@ -216,7 +216,7 @@ function buildInflater(stream)
 
     function inflater:finalize()
         if not finished then
-            libz.acsm_inflateEnd(stream)
+            libz.borrowbox_inflateEnd(stream)
         end
         finished = true
     end

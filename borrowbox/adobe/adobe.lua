@@ -46,14 +46,14 @@ function adobe.requestToString(request, allow_error_response)
     request.headers = request.headers or {}
     request.headers["User-Agent"] = request.headers["User-Agent"] or socketutil.USER_AGENT
 
-    logger.info("[ACSM] HTTP request:", request.method or "GET", request.url)
+    logger.info("[BorrowBox] HTTP request:", request.method or "GET", request.url)
     socketutil:set_timeout(socketutil.FILE_BLOCK_TIMEOUT, socketutil.FILE_TOTAL_TIMEOUT)
     local ok, code = pcall(function()
         return socket.skip(1, http.request(request))
     end)
     socketutil:reset_timeout()
     if not ok then
-        logger.info("[ACSM] HTTP request failed with exception:", code)
+        logger.info("[BorrowBox] HTTP request failed with exception:", code)
         return nil, tostring(code)
     end
 
@@ -67,12 +67,12 @@ function adobe.requestToString(request, allow_error_response)
             return nil, "HTTP " .. tostring(code) .. (body ~= "" and (": " .. body) or "")
         end
         if body == "" then
-            logger.info("[ACSM] HTTP request returned an empty body, status=", code)
+            logger.info("[BorrowBox] HTTP request returned an empty body, status=", code)
             return nil, "Empty HTTP response" .. (code and (" (status " .. tostring(code) .. ")") or "")
         end
     end
 
-    logger.info("[ACSM] HTTP response: status=", code, "body_len=", #body)
+    logger.info("[BorrowBox] HTTP response: status=", code, "body_len=", #body)
     return body, code
 end
 
@@ -183,13 +183,13 @@ end
 
 -- get information about the authentication service
 function adobe.getAuthenticationServiceInfo()
-    logger.info("[ACSM] getAuthenticationServiceInfo: requesting...")
+    logger.info("[BorrowBox] getAuthenticationServiceInfo: requesting...")
     local response, requestErr = adeptGet(url.build(util.endpoint(adobe.EDEN_URL, "AuthenticationServiceInfo")))
     if not response then
         return nil, "AuthenticationServiceInfo request failed: " .. tostring(requestErr)
     end
 
-    logger.info("[ACSM] getAuthenticationServiceInfo: parsing response...")
+    logger.info("[BorrowBox] getAuthenticationServiceInfo: parsing response...")
     local parsed, parseErr = adobe.deserializeResponse(response, "AuthenticationServiceInfo")
     if not parsed then
         return nil, parseErr
@@ -214,17 +214,17 @@ function adobe.getAuthenticationServiceInfo()
             method = m._attr and m._attr.method,
         }
     end
-    logger.info("[ACSM] getAuthenticationServiceInfo: got", #methods, "sign-in methods")
+    logger.info("[BorrowBox] getAuthenticationServiceInfo: got", #methods, "sign-in methods")
     return { certificate = info.certificate, methods = methods }
 end
 
 function adobe.signIn(method, username, password, authCert)
-    logger.info("[ACSM] signIn: method=", method)
+    logger.info("[BorrowBox] signIn: method=", method)
     local deviceKey, deviceKeyErr = crypto.deviceKey.new()
     if not deviceKey then
         return nil, deviceKeyErr
     end
-    logger.info("[ACSM] signIn: generated device key")
+    logger.info("[BorrowBox] signIn: generated device key")
 
     local authKey, authKeyErr = crypto.key.new()
     if not authKey then
@@ -234,7 +234,7 @@ function adobe.signIn(method, username, password, authCert)
     if not licenseKey then
         return nil, licenseKeyErr
     end
-    logger.info("[ACSM] signIn: generated auth and license keys")
+    logger.info("[BorrowBox] signIn: generated auth and license keys")
 
     local login, loginErr = crypto.encryptLogin(username, password, deviceKey, authCert)
     if not login then
@@ -267,7 +267,7 @@ function adobe.signIn(method, username, password, authCert)
         encryptedPrivateLicenseKey = base64.encode(encryptedPrivateLicenseKey),
     }, "signIn")
 
-    logger.info("[ACSM] signIn: sending sign-in request...")
+    logger.info("[BorrowBox] signIn: sending sign-in request...")
     local response, requestErr = adobe.adeptPost(url.build(util.endpoint(adobe.EDEN_URL, "SignInDirect")), signInRequest)
     if not response then
         return nil, "Sign-in request failed: " .. tostring(requestErr)
@@ -276,7 +276,7 @@ function adobe.signIn(method, username, password, authCert)
     if not resp then
         return nil, parseErr
     end
-    logger.info("[ACSM] signIn: got response")
+    logger.info("[BorrowBox] signIn: got response")
 
     if resp.error then
         return nil, "Server returned error: " .. adobe.serverError(resp, response)
@@ -334,7 +334,7 @@ function adobe.targetDevice(fingerprint, activationToken)
 end
 
 function adobe.activate(user, deviceKey, pkcs12)
-    logger.info("[ACSM] activate: generating device serial and fingerprint...")
+    logger.info("[BorrowBox] activate: generating device serial and fingerprint...")
     local serial, serialErr = crypto.serial()
     if not serial then
         return nil, serialErr
@@ -344,7 +344,7 @@ function adobe.activate(user, deviceKey, pkcs12)
         return nil, fingerprintErr
     end
 
-    logger.info("[ACSM] activate: decoding pkcs12...")
+    logger.info("[BorrowBox] activate: decoding pkcs12...")
     local pkcs12Key, pkcs12Err = crypto.decodepkcs12(pkcs12, deviceKey)
     if not pkcs12Key then
         return nil, "Could not decode PKCS12: " .. tostring(pkcs12Err)
@@ -353,7 +353,7 @@ function adobe.activate(user, deviceKey, pkcs12)
     if not nonce then
         return nil, nonceErr
     end
-    logger.info("[ACSM] activate: building activation request")
+    logger.info("[BorrowBox] activate: building activation request")
 
     local activationRequest, buildErr = xml.adobeSigned("activate", pkcs12Key, {
         _attr = { requestType = "initial" },
@@ -371,25 +371,25 @@ function adobe.activate(user, deviceKey, pkcs12)
         return nil, "Could not build activation request: " .. tostring(buildErr)
     end
 
-    logger.info("[ACSM] activate: sending activation request...")
+    logger.info("[BorrowBox] activate: sending activation request...")
     local response, requestErr = adobe.adeptPost(url.build(util.endpoint(adobe.EDEN_URL, "Activate")), activationRequest)
     if not response then
         return nil, "Activation request failed: " .. tostring(requestErr)
     end
-    logger.info("[ACSM] activate: parsing activation response...")
+    logger.info("[BorrowBox] activate: parsing activation response...")
     local resp, parseErr = adobe.deserializeResponse(response, "Activate")
     if not resp then
         return nil, parseErr
     end
     if resp.error then
         local err = adobe.serverError(resp, response)
-        logger.warn("[ACSM] activate: server returned error:", err)
+        logger.warn("[BorrowBox] activate: server returned error:", err)
         return nil, "Server returned error: " .. err
     end
     if type(resp.activationToken) ~= "table" or not resp.activationToken.device then
         return nil, "Server returned unexpected activation response"
     end
-    logger.info("[ACSM] activate: success")
+    logger.info("[BorrowBox] activate: success")
     return resp.activationToken.device, fingerprint
 end
 return adobe

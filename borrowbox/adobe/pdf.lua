@@ -221,7 +221,7 @@ local function extractBookKey(doc, licenseKey, fulfillmentEncryptedKey)
         -- Found ADEPT_LICENSE — full path with hardening support
         local encKeyB64, kt, rightsDoc = extractEncryptedKey(rights)
         if encKeyB64 then
-            logger.info("[ACSM] pdf: encryptedKey found in PDF, keyType=", kt)
+            logger.info("[BorrowBox] pdf: encryptedKey found in PDF, keyType=", kt)
             bookKeyRaw = util.base64.decode(encKeyB64)
 
             -- Handle hardening if needed
@@ -233,12 +233,12 @@ local function extractBookKey(doc, licenseKey, fulfillmentEncryptedKey)
             end
         end
     elseif rightsErr then
-        logger.warn("[ACSM] pdf: could not extract ADEPT_LICENSE:", rightsErr)
+        logger.warn("[BorrowBox] pdf: could not extract ADEPT_LICENSE:", rightsErr)
     end
 
     -- Fallback: use fulfillment response encrypted key
     if not bookKeyRaw and fulfillmentEncryptedKey then
-        logger.info("[ACSM] pdf: using fulfillment encryptedKey (no ADEPT_LICENSE in PDF)")
+        logger.info("[BorrowBox] pdf: using fulfillment encryptedKey (no ADEPT_LICENSE in PDF)")
         bookKeyRaw = util.base64.decode(fulfillmentEncryptedKey)
         if not bookKeyRaw then
             return nil, "Failed to base64-decode fulfillment encryptedKey"
@@ -258,7 +258,7 @@ local function extractBookKey(doc, licenseKey, fulfillmentEncryptedKey)
         return nil, "RSA decrypt of book key failed: " .. tostring(rsaErr)
     end
 
-    logger.info("[ACSM] pdf: book key extracted successfully, length=", #bookKey)
+    logger.info("[BorrowBox] pdf: book key extracted successfully, length=", #bookKey)
     return bookKey
 end
 
@@ -269,7 +269,7 @@ function removeHardeningFromRights(bookKeyRaw, keyType, rights)
     local fulfillmentUUID = findRightsText(rights, "fulfillment")
 
     if not resourceUUID or not deviceUUID or not fulfillmentUUID then
-        logger.warn("[ACSM] pdf: missing UUIDs in rights XML for hardening removal")
+        logger.warn("[BorrowBox] pdf: missing UUIDs in rights XML for hardening removal")
         return nil
     end
 
@@ -278,7 +278,7 @@ function removeHardeningFromRights(bookKeyRaw, keyType, rights)
     fulfillmentUUID = fulfillmentUUID:match("uuid:(.+)") or fulfillmentUUID
     fulfillmentUUID = fulfillmentUUID:sub(1, 36)
 
-    logger.info("[ACSM] pdf: removing ADEPT hardening (keyType=", keyType, ")")
+    logger.info("[BorrowBox] pdf: removing ADEPT hardening (keyType=", keyType, ")")
     return pdfcrypt.removeHardening(bookKeyRaw, keyType, resourceUUID, deviceUUID, fulfillmentUUID, nativecrypto.aes_cbc_decrypt)
 end
 
@@ -338,7 +338,7 @@ end
 --        Used as fallback when PDF doesn't contain ADEPT_LICENSE (older ADEPT scheme).
 -- @return table info about the decryption, or nil, error
 function pdf.decryptAdobePdf(inputPath, outputPath, bookKey, licenseKey, fulfillmentEncryptedKey)
-    logger.info("[ACSM] pdf.decryptAdobePdf: input=", inputPath, "output=", outputPath)
+    logger.info("[BorrowBox] pdf.decryptAdobePdf: input=", inputPath, "output=", outputPath)
 
     -- 1. Open and parse the PDF structure
     local doc = pdfdoc.PDFDocument:new()
@@ -355,10 +355,10 @@ function pdf.decryptAdobePdf(inputPath, outputPath, bookKey, licenseKey, fulfill
         return nil, "Unknown PDF encryption filter: " .. tostring(encFilter)
     end
     if encFilter == "EBX_HANDLER" then
-        logger.info("[ACSM] pdf: encryption filter is EBX_HANDLER")
+        logger.info("[BorrowBox] pdf: encryption filter is EBX_HANDLER")
     else
         if not doc.encryption then
-            logger.warn("[ACSM] pdf: no /Encrypt dict found — PDF may not be encrypted")
+            logger.warn("[BorrowBox] pdf: no /Encrypt dict found — PDF may not be encrypted")
         end
     end
 
@@ -366,7 +366,7 @@ function pdf.decryptAdobePdf(inputPath, outputPath, bookKey, licenseKey, fulfill
     --    If licenseKey is provided, extract the book key from the PDF's
     --    ADEPT_LICENSE with full hardening removal support.
     if licenseKey and not bookKey then
-        logger.info("[ACSM] pdf: licenseKey provided, extracting book key from PDF...")
+        logger.info("[BorrowBox] pdf: licenseKey provided, extracting book key from PDF...")
         local extractedKey, keyErr = extractBookKey(doc, licenseKey, fulfillmentEncryptedKey)
         if not extractedKey then
             doc:close()
@@ -381,12 +381,12 @@ function pdf.decryptAdobePdf(inputPath, outputPath, bookKey, licenseKey, fulfill
     -- 4. Log ADEPT_LICENSE for diagnostics
     local adeptLicense = doc:extractAdeptLicense()
     if adeptLicense then
-        logger.info("[ACSM] pdf: ADEPT_LICENSE present in PDF")
+        logger.info("[BorrowBox] pdf: ADEPT_LICENSE present in PDF")
         local rights = extractRights(doc, { ADEPT_LICENSE = adeptLicense })
         if rights then
             local encKeyB64, keyType = extractEncryptedKey(rights)
             if encKeyB64 then
-                logger.info("[ACSM] pdf: encryptedKey in PDF, keyType=", keyType)
+                logger.info("[BorrowBox] pdf: encryptedKey in PDF, keyType=", keyType)
             end
         end
     end
@@ -402,10 +402,10 @@ function pdf.decryptAdobePdf(inputPath, outputPath, bookKey, licenseKey, fulfill
     local ebx_type = tonumber(encParam.EBX_ENCRYPTIONTYPE or 6)
     local length = math.floor(tonumber(encParam.Length or 128) / 8)
 
-    logger.info("[ACSM] pdf: ebx_V=", ebx_V, "ebx_type=", ebx_type, "length=", length)
+    logger.info("[BorrowBox] pdf: ebx_V=", ebx_V, "ebx_type=", ebx_type, "length=", length)
 
     local encInfo = pdfcrypt.determineEncryption(bookKey, ebx_V, ebx_type, length)
-    logger.info("[ACSM] pdf: encryption V=", encInfo.V, "cipher=", encInfo.cipher)
+    logger.info("[BorrowBox] pdf: encryption V=", encInfo.V, "cipher=", encInfo.cipher)
 
     -- 6. Create and set the decipher function on the document
     --    After this, doc:getobj(objid) transparently decrypts every object
@@ -463,12 +463,12 @@ function pdf.decryptAdobePdf(inputPath, outputPath, bookKey, licenseKey, fulfill
         ::continue::
     end
 
-    logger.info("[ACSM] pdf: decrypted", decryptCount, "objects,", streamCount, "streams")
+    logger.info("[BorrowBox] pdf: decrypted", decryptCount, "objects,", streamCount, "streams")
 
     -- Finish: write xref table + trailer (remove /Encrypt, /Prev, /XRefStm)
     local cleanTrailer = doc:getCleanTrailer()
     w:finish(cleanTrailer)
-    logger.info("[ACSM] pdf: wrote clean PDF to", outputPath)
+    logger.info("[BorrowBox] pdf: wrote clean PDF to", outputPath)
 
     doc:close()
 

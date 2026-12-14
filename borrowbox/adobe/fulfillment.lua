@@ -120,7 +120,7 @@ function fulfillment.operatorAuth(operatorURL, userUUID, userCert, licenseCert, 
     body = body .. "  <adept:authenticationCertificate>" .. authCert .. "</adept:authenticationCertificate>\n"
     body = body .. "</adept:credentials>"
 
-    logger.info("[ACSM] Operator auth:", authURL)
+    logger.info("[BorrowBox] Operator auth:", authURL)
     local resp, err = adobe.adeptPost(authURL, body, true)
     if not resp then
         return nil, "Operator auth failed: " .. tostring(err)
@@ -162,7 +162,7 @@ function fulfillment.initLicenseService(activationURL, operatorURL, userUUID, si
     body = body .. "</adept:licenseServiceRequest>"
 
     local initURL = activationURL:gsub("/+$", "") .. "/InitLicenseService"
-    logger.info("[ACSM] InitLicenseService:", initURL)
+    logger.info("[BorrowBox] InitLicenseService:", initURL)
     local resp, err = adobe.adeptPost(initURL, body, true)
     if not resp then
         return nil, "InitLicenseService failed: " .. tostring(err)
@@ -223,7 +223,7 @@ function fulfillment.fulfill(acsmPath, userUUID, deviceUUID, fingerprint, signin
     body = body:gsub("</adept:fulfill>$", "<adept:signature>" .. sig .. "</adept:signature></adept:fulfill>")
 
     local fulfillURL = operatorURL:gsub("/+$", "") .. "/Fulfill"
-    logger.info("[ACSM] Fulfill:", fulfillURL)
+    logger.info("[BorrowBox] Fulfill:", fulfillURL)
 
     local resp, code = adobe.adeptPost(fulfillURL, body, true)
     if not resp or resp == "" then
@@ -330,7 +330,7 @@ function fulfillment.notify(notifyURL, userUUID, deviceUUID, signingKey)
     body = body .. "  <adept:signature>" .. sig .. "</adept:signature>\n"
     body = body .. "</adept:notification>"
 
-    logger.info("[ACSM] Notify:", notifyURL)
+    logger.info("[BorrowBox] Notify:", notifyURL)
     local response, err = adobe.adeptPost(notifyURL, body, true)
     if not response then
         return nil, err
@@ -340,29 +340,29 @@ end
 
 function fulfillment.process(acsmPath, outputPath, creds, deviceUUID, fingerprint, authCert)
     outputPath = outputPath or acsmPath:gsub("%.acsm$", ".epub")
-    logger.info("[ACSM] fulfillment.process: acsmPath=", acsmPath, "outputPath=", outputPath)
+    logger.info("[BorrowBox] fulfillment.process: acsmPath=", acsmPath, "outputPath=", outputPath)
 
     local userUUID = creds.user
     if type(userUUID) == "table" then
         userUUID = userUUID[1]
     end
 
-    logger.info("[ACSM] fulfillment.process: extracting user cert from PKCS12...")
+    logger.info("[BorrowBox] fulfillment.process: extracting user cert from PKCS12...")
     local userCert, certErr = fulfillment.extractCertFromPKCS12(creds.pkcs12, creds.deviceKey)
     if not userCert then
         return nil, "Failed to extract cert: " .. certErr
     end
-    logger.info("[ACSM] fulfillment.process: got user cert")
+    logger.info("[BorrowBox] fulfillment.process: got user cert")
 
-    logger.info("[ACSM] fulfillment.process: reading ACSM file...")
+    logger.info("[BorrowBox] fulfillment.process: reading ACSM file...")
     local acsm, acsmErr = readAcsm(acsmPath)
     if not acsm then
         return nil, acsmErr
     end
     local operatorURL = acsm.operatorURL
-    logger.info("[ACSM] fulfillment.process: operatorURL=", operatorURL)
+    logger.info("[BorrowBox] fulfillment.process: operatorURL=", operatorURL)
 
-    logger.info("[ACSM] fulfillment.process: decoding pkcs12...")
+    logger.info("[BorrowBox] fulfillment.process: decoding pkcs12...")
     local pkcs12Key, pkcs12Err = crypto.decodepkcs12(creds.pkcs12, creds.deviceKey)
     if not pkcs12Key then
         return nil, "Failed to decode PKCS12: " .. tostring(pkcs12Err)
@@ -383,23 +383,23 @@ function fulfillment.process(acsmPath, outputPath, creds, deviceUUID, fingerprin
         end
     end
 
-    logger.info("[ACSM] fulfillment.process: doing operator auth...")
+    logger.info("[BorrowBox] fulfillment.process: doing operator auth...")
     local ok, err = fulfillment.operatorAuth(operatorURL, userUUID, userCert, creds.licenseCert, authCert)
     if not ok then
         return nil, err
     end
-    logger.info("[ACSM] fulfillment.process: operator auth done, init license service...")
+    logger.info("[BorrowBox] fulfillment.process: operator auth done, init license service...")
 
     ok, err = fulfillment.initLicenseService(activationURL, operatorURL, userUUID, pkcs12Key)
     if not ok then
         return nil, err
     end
-    logger.info("[ACSM] fulfillment.process: license service initialized, fulfilling...")
+    logger.info("[BorrowBox] fulfillment.process: license service initialized, fulfilling...")
 
     local result
     result, err = fulfillment.fulfill(acsmPath, userUUID, deviceUUID, fingerprint, pkcs12Key, acsm)
     if err and err:find("E_ADEPT_DISTRIBUTOR_AUTH") then
-        logger.info("[ACSM] fulfillment.process: got DISTRIBUTOR_AUTH error, retrying operator auth...")
+        logger.info("[BorrowBox] fulfillment.process: got DISTRIBUTOR_AUTH error, retrying operator auth...")
         local authOk, authErr = fulfillment.operatorAuth(operatorURL, userUUID, userCert, creds.licenseCert, authCert)
         if not authOk then
             return nil, authErr
@@ -409,18 +409,18 @@ function fulfillment.process(acsmPath, outputPath, creds, deviceUUID, fingerprin
     if err then
         return nil, err
     end
-    logger.info("[ACSM] fulfillment.process: fulfillment OK, downloading from",
+    logger.info("[BorrowBox] fulfillment.process: fulfillment OK, downloading from",
         tostring(result.src):match("^https?://([^/?#]+)") or "unknown host")
 
     -- Download the book (detect format from magic bytes)
     local tmpFile = uniqueCachePath("fulfillment", ".bin")
-    logger.info("[ACSM] fulfillment.process: downloading book to", tmpFile)
+    logger.info("[BorrowBox] fulfillment.process: downloading book to", tmpFile)
     local _, downloadErr = fulfillment.downloadBook(result.src, tmpFile)
     if downloadErr then
         os.remove(tmpFile)
         return nil, downloadErr
     end
-    logger.info("[ACSM] fulfillment.process: download complete")
+    logger.info("[BorrowBox] fulfillment.process: download complete")
 
     -- Detect format from magic bytes
     local magicF = io.open(tmpFile, "rb")
@@ -432,12 +432,12 @@ function fulfillment.process(acsmPath, outputPath, creds, deviceUUID, fingerprin
     local isPdf = (magic:sub(1, 5) == "%PDF-")
     local isEpub = (magic:sub(1, 4) == "PK" .. string.char(0x03, 0x04))
 
-    logger.info("[ACSM] fulfillment.process: format detected: ", isPdf and "PDF" or (isEpub and "EPUB" or "unknown"))
+    logger.info("[BorrowBox] fulfillment.process: format detected: ", isPdf and "PDF" or (isEpub and "EPUB" or "unknown"))
 
     local decryptedInfo, decryptErr
     local bookKey -- may be nil for PDF (extracted internally)
     if isPdf then
-        logger.info("[ACSM] fulfillment.process: decrypting PDF...")
+        logger.info("[BorrowBox] fulfillment.process: decrypting PDF...")
         local pdf = require("borrowbox.adobe.pdf")
         -- PDF path: let decryptAdobePdf extract the book key from the PDF's
         -- ADEPT_LICENSE, handling hardening removal automatically.
@@ -445,16 +445,16 @@ function fulfillment.process(acsmPath, outputPath, creds, deviceUUID, fingerprin
         -- that don't embed ADEPT_LICENSE in the PDF.
         decryptedInfo, decryptErr = pdf.decryptAdobePdf(tmpFile, outputPath, nil, creds.licenseKey, result.encryptedKey)
     else
-        logger.info("[ACSM] fulfillment.process: decrypting book key...")
+        logger.info("[BorrowBox] fulfillment.process: decrypting book key...")
         local bookKeyErr
         bookKey, bookKeyErr = fulfillment.decryptBookKey(result.encryptedKey, creds.licenseKey)
         if not bookKey then
             os.remove(tmpFile)
             return nil, "Failed to decrypt book key: " .. bookKeyErr
         end
-        logger.info("[ACSM] fulfillment.process: book key decrypted")
+        logger.info("[BorrowBox] fulfillment.process: book key decrypted")
 
-        logger.info("[ACSM] fulfillment.process: decrypting EPUB...")
+        logger.info("[BorrowBox] fulfillment.process: decrypting EPUB...")
         decryptedInfo, decryptErr = epub.decryptAdobeEpub(tmpFile, outputPath, bookKey)
     end
 
@@ -463,7 +463,7 @@ function fulfillment.process(acsmPath, outputPath, creds, deviceUUID, fingerprin
         local formatLabel = isPdf and "PDF" or "EPUB"
         return nil, "Failed to decrypt " .. formatLabel .. ": " .. decryptErr
     end
-    logger.info("[ACSM] fulfillment.process: book decrypted to", outputPath)
+    logger.info("[BorrowBox] fulfillment.process: book decrypted to", outputPath)
 
     if result.notifyURLs and #result.notifyURLs > 0 then
         for _, notifyURL in ipairs(result.notifyURLs) do
