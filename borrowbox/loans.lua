@@ -51,6 +51,70 @@ local function fetchPage(client, path, what)
     return Loans.parseNextData(response.body)
 end
 
+-- BorrowBox dates are milliseconds in the loan records the plugin keeps, but
+-- seconds in the newer loan lists.
+local function toMillis(value)
+    if type(value) ~= "number" then return value end
+    if value > 0 and value < 1e11 then return value * 1000 end
+    return value
+end
+
+-- Convert an item from the newer loan list ({ loan = {...}, product = {...} })
+-- into the loan record the rest of the plugin uses (as /api/v1/loans/<id>
+-- returns it): id, startDate/endDate in ms, renewalsLeft, product, ...
+local function fromBucketItem(item)
+    local info, product = item.loan, item.product
+    if type(info) ~= "table" or info.loanId == nil or type(product) ~= "table" then
+        return nil
+    end
+    local copy = {}
+    for key, value in pairs(product) do copy[key] = value end
+    if type(product.series) == "table" then
+        copy.seriesName = copy.seriesName or product.series.name
+        copy.seriesNumber = copy.seriesNumber or product.series.number
+    end
+    return {
+        id = tostring(info.loanId),
+        loanType = info.loanType,
+        startDate = toMillis(info.startDate),
+        endDate = toMillis(info.endDate),
+        renewalsLeft = info.renewalsLeft,
+        productExpired = info.productExpired,
+        product = copy,
+    }
+end
+
+local function isLoanBuckets(query)
+    local key = query.queryKey
+    local data = query.state and query.state.data
+    if type(key) ~= "table" or type(data) ~= "table" or type(data.slots) ~= "table" then
+        return false
+    end
+    for _i, part in ipairs(key) do
+        if type(part) == "string" and part:find("/loans/buckets", 1, true)
+            and not part:find("history", 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+-- The full loan record (summary, ISBN, file format, ...), which the newer
+-- loan list leaves out. Returns nil if it cannot be fetched.
+local function fullRecord(client, id)
+    local ok_auth, Auth = pcall(require, "borrowbox.auth")
+    if not ok_auth then return nil end
+    local headers, base_url = Auth.apiHeaders(client)
+    if not headers then return nil end
+    local response = client:get(base_url .. "/api/v1/loans/" .. id, headers)
+    if not response or response.status_code ~= 200 then return nil end
+    local ok, record = pcall(JSON.decode, response.body or "")
+    if ok and type(record) == "table" and tostring(record.id) == id
+        and type(record.product) == "table" then
+        return record
+    end
+end
+
 function Loans.getActiveLoans(client)
     if not validClient(client) then
         return nil, "Invalid BorrowBox client"
@@ -67,13 +131,34 @@ function Loans.getActiveLoans(client)
         return nil, "Could not find loan queries in My Loans page data"
     end
 
-    for _, query in ipairs(queries) do
+    for _i, query in ipairs(queries) do
         local query_key = query.queryKey
+        -- Original My Loans page (until December 2026).
         if type(query_key) == "table" and query_key[1] == "activeLoansAndReserves" then
             local query_data = query.state and query.state.data
             local loans = query_data and query_data.loans
             if type(loans) ~= "table" then
                 return nil, "Unexpected active loans data format"
+            end
+            return loans
+        end
+        -- Current page: loans grouped by format ("slots"), dates in seconds.
+        if isLoanBuckets(query) then
+            local loans = {}
+            for _j, slot in ipairs(query.state.data.slots) do
+                for _k, item in ipairs(type(slot) == "table" and slot.items or {}) do
+                    local loan = type(item) == "table" and fromBucketItem(item)
+                    if loan then
+                        local record = fullRecord(client, loan.id)
+                        if record then
+                            -- Keep the list's dates if the record has none.
+                            record.endDate = record.endDate or loan.endDate
+                            record.startDate = record.startDate or loan.startDate
+                            loan = record
+                        end
+                        loans[#loans + 1] = loan
+                    end
+                end
             end
             return loans
         end
@@ -112,7 +197,12 @@ function Loans.isDownloadable(loan)
         return false, "Missing loan details"
     end
     local format = type(product.format) == "string" and product.format:lower() or ""
-    if format ~= "epub" and format ~= "pdf" then
+    if format == "" and product.loanFormat ~= nil then
+        -- Newer loan list: "eBooks", "eAudiobooks", ... and no file format.
+        if product.loanFormat ~= "eBooks" then
+            return false, "Not an eBook (" .. tostring(product.loanFormat) .. ")"
+        end
+    elseif format ~= "epub" and format ~= "pdf" then
         return false, "Not an eBook (" .. tostring(product.format) .. ")"
     end
     if product.downloadProtection ~= nil and product.downloadProtection ~= "encryptedAcs" then

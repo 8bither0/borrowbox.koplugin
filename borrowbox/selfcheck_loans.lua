@@ -81,6 +81,38 @@ function M.run()
         return false, "My Loans request did not include the expected Accept header"
     end
 
+    -- Current My Loans page: loans grouped by format, dates in seconds.
+    local buckets_client = {
+        config = { base_url = "https://example.borrowbox.com" },
+        get = function()
+            return {
+                status_code = 200,
+                body = [[<script id="__NEXT_DATA__">{"props":{"pageProps":{"dehydratedState":{"queries":[
+                    {"queryKey":["get","/v3/loans/history/buckets",{}],"state":{"data":{"slots":[
+                        {"items":[{"loan":{"loanId":"999"},"product":{"title":"Old"}}]}]}}},
+                    {"queryKey":["get","/v3/loans/buckets",{}],"state":{"data":{"slots":[
+                        {"key":"EBOOKS","items":[{"loan":{"loanId":"456","startDate":1797751487,"endDate":1799539200,"renewalsLeft":1,"productExpired":false},
+                            "product":{"title":"Bucket Book","productId":"B_456","loanFormat":"eBooks","downloadProtection":"encryptedAcs","series":{"name":"Saga","number":2}}}]},
+                        {"key":"EAUDIOBOOKS","items":[{"loan":{"loanId":"789","endDate":1799539200},
+                            "product":{"title":"Listen","loanFormat":"eAudiobooks"}}]}]}}}]}}}}</script>]],
+            }
+        end,
+    }
+
+    loans, err = Loans.getActiveLoans(buckets_client)
+    if not loans or #loans ~= 2 then
+        return false, "Current My Loans format failed: " .. tostring(err or (loans and #loans))
+    end
+    local book, audio = loans[1], loans[2]
+    if book.id ~= "456" or book.endDate ~= 1799539200000 or book.startDate ~= 1797751487000
+        or book.renewalsLeft ~= 1 or Loans.title(book) ~= "Bucket Book"
+        or book.product.seriesName ~= "Saga" or book.product.seriesNumber ~= 2 then
+        return false, "Current My Loans format: loan fields were not converted"
+    end
+    if not Loans.isDownloadable(book) or Loans.isDownloadable(audio) then
+        return false, "Current My Loans format: eBook detection failed"
+    end
+
     local http_error_client = {
         config = { base_url = "https://example.borrowbox.com" },
         get = function()
