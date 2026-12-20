@@ -1,6 +1,8 @@
 -- Renew and return loans, as the BorrowBox website does:
---   renew:  PUT    /api/v1/loans/<id>?currentEndDate=<endDate>
---   return: DELETE /api/v1/loans/<id>
+--   renew:  PUT    /api/v3/loans/<id>/_renew?currentLoanEnd=<due, seconds>
+--   return: DELETE /api/v3/loans/<id>
+-- (The older /api/v1/loans/<id> PUT and DELETE fail with HTTP 500 since
+-- December 2026.)
 -- Both return the loan (renew: the updated loan) or nil, message. A message
 -- for a refusal BorrowBox explains is written for the user; anything else is
 -- technical, for bug reports.
@@ -68,18 +70,35 @@ end
 
 local function loanPath(loan)
     if type(loan) ~= "table" or loan.id == nil then return nil end
-    return "/api/v1/loans/" .. tostring(loan.id)
+    return "/api/v3/loans/" .. tostring(loan.id)
 end
 
--- Renew a loan. Returns the updated loan (endDate, renewalsLeft, ...).
+-- The plugin keeps loan dates in milliseconds; the v3 API uses seconds.
+local function toMillis(value)
+    if type(value) == "number" and value > 0 and value < 1e11 then
+        return value * 1000
+    end
+    return value
+end
+
+-- Renew a loan. Returns the updated loan (endDate, renewalsLeft, ... with
+-- dates in milliseconds), or {} if BorrowBox did not send it.
 function LoanActions.renew(client, loan)
     local path = loanPath(loan)
     if not path or type(loan.endDate) ~= "number" then
         return nil, "Invalid loan"
     end
-    return send(client, "PUT",
-        path .. "?currentEndDate=" .. string.format("%d", loan.endDate),
+    local due_seconds = loan.endDate >= 1e11 and math.floor(loan.endDate / 1000) or loan.endDate
+    local reply, err = send(client, "PUT",
+        path .. "/_renew?currentLoanEnd=" .. string.format("%d", due_seconds),
         "BorrowBox renewal")
+    if not reply then return nil, err end
+    local updated = type(reply.loan) == "table" and reply.loan or reply
+    local result = {}
+    for key, value in pairs(updated) do result[key] = value end
+    result.startDate = toMillis(result.startDate)
+    result.endDate = toMillis(result.endDate)
+    return result
 end
 
 -- Return a loan to the library.
